@@ -334,43 +334,44 @@ defmodule NervesHub.Devices.UpdateHistory do
   `t:attempts_opt/0`), shaped as `device_attempts/3` shapes them.
 
   For the API, which pages by time like the device's logs and metrics, where
-  `device_attempts/3` pages by number for the device page. Reads ClickHouse,
-  so it is empty where `:analytics_enabled` is not set.
+  `device_attempts/3` pages by number for the device page. Like it, only the
+  attempts made in the device's current product.
   """
   @spec attempts_for_device(device(), [attempts_opt()]) :: [attempt()]
   def attempts_for_device(device, opts \\ []) do
     order = Keyword.get(opts, :order, :desc)
 
-    from(h in DeviceUpdateHistory,
-      where: h.org_id == ^device.org_id,
-      where: h.product_id == ^device.product_id,
-      where: h.device_id == ^device.id,
-      order_by: [{^order, h.timestamp}],
-      limit: ^Keyword.get(opts, :limit, 100),
-      select: %{
-        timestamp: h.timestamp,
-        status: h.status,
-        reason: h.reason,
-        source_firmware_uuid: h.source_firmware_uuid,
-        target_firmware_uuid: h.target_firmware_uuid,
-        deployment_id: h.deployment_id
-      }
-    )
+    DeviceUpdateAttempt
+    |> where([a], a.device_id == ^device.id and a.product_id == ^device.product_id and not is_nil(a.ended_at))
     |> filter_statuses(Keyword.get(opts, :statuses))
     |> filter_since(Keyword.get(opts, :since))
     |> filter_before(Keyword.get(opts, :before))
-    |> AnalyticsRepo.all()
+    |> order_by([a], [{^order, a.ended_at}, {^order, a.id}])
+    |> limit(^Keyword.get(opts, :limit, 100))
+    |> select([a], %{
+      timestamp: a.ended_at,
+      status: a.status,
+      reason: a.reason,
+      source_firmware_uuid: a.source_firmware_uuid,
+      target_firmware_uuid: a.firmware_uuid,
+      deployment_id: a.deployment_id
+    })
+    |> Repo.all()
     |> resolve(device.product_id)
   end
 
   defp filter_statuses(query, nil), do: query
-  defp filter_statuses(query, statuses), do: where(query, [h], h.status in ^statuses)
+  # An attempt still in progress has no `ended_at`, so only outcomes can match.
+  defp filter_statuses(query, statuses) do
+    wanted = Enum.filter(@statuses, &(Atom.to_string(&1) in statuses))
+    where(query, [a], a.status in ^wanted)
+  end
 
   defp filter_since(query, nil), do: query
-  defp filter_since(query, since), do: where(query, [h], h.timestamp >= ^since)
+  defp filter_since(query, since), do: where(query, [a], a.ended_at >= ^since)
 
   defp filter_before(query, nil), do: query
-  defp filter_before(query, before), do: where(query, [h], h.timestamp < ^before)
+  defp filter_before(query, before), do: where(query, [a], a.ended_at < ^before)
 
   defp resolve(rows, product_id) do
     uuids =

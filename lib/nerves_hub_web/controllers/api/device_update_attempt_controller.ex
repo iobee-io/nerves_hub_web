@@ -4,9 +4,7 @@ defmodule NervesHubWeb.API.DeviceUpdateAttemptController do
   rescheduled, expired or abandoned (`NervesHub.Devices.UpdateHistory`).
 
   Read-only. Attempts can be narrowed by status and by a window of time, and
-  page by time like the device's logs and metrics. A deployment with no
-  analytics database has no history to read, and says so rather than
-  answering with an empty list.
+  page by time like the device's logs and metrics.
   """
 
   use NervesHubWeb, :api_controller
@@ -25,20 +23,8 @@ defmodule NervesHubWeb.API.DeviceUpdateAttemptController do
   operation(:index, [])
 
   def index(%{assigns: %{device: device}} = conn, params) do
-    with :ok <- analytics_enabled(),
-         {:ok, opts} <- query_opts(params) do
+    with {:ok, opts} <- query_opts(params) do
       render(conn, :index, attempts: UpdateHistory.attempts_for_device(device, opts))
-    end
-  end
-
-  defp analytics_enabled() do
-    if Application.get_env(:nerves_hub, :analytics_enabled) do
-      :ok
-    else
-      {:error,
-       {:analytics_not_enabled,
-        "This platform has no analytics database configured, so device update history is not stored. " <>
-          "Contact your Ops team for more information."}}
     end
   end
 

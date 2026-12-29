@@ -57,6 +57,7 @@ defmodule NervesHubWeb.API.OpenAPI.DeviceHistoryControllerSpecs do
       segment: "alarms",
       tag: "Device Alarms",
       controller: "DeviceAlarmController",
+      analytics?: true,
       summary: "List the Alarm transitions of a Device",
       description: """
       Every alarm this device raised or resolved, newest first. Kept in the
@@ -90,11 +91,11 @@ defmodule NervesHubWeb.API.OpenAPI.DeviceHistoryControllerSpecs do
       segment: "update_attempts",
       tag: "Device Update Attempts",
       controller: "DeviceUpdateAttemptController",
+      analytics?: false,
       summary: "List how the Update attempts of a Device ended",
       description: """
       Every firmware update attempt this device finished, newest first, and
-      how it ended. Kept in the analytics database, so a deployment without
-      one answers 501.
+      how it ended.
 
       To page back through history, ask for a `limit` and then pass the
       `timestamp` of the oldest attempt you received as the next request's
@@ -121,6 +122,19 @@ defmodule NervesHubWeb.API.OpenAPI.DeviceHistoryControllerSpecs do
     end
   end
 
+  defp analytics_errors(%{analytics?: false}), do: %{}
+
+  defp analytics_errors(%{analytics?: true}) do
+    %{
+      501 =>
+        response(
+          "This platform has no analytics database, so no history is stored",
+          "application/json",
+          ErrorSchemas.ErrorResponse
+        )
+    }
+  end
+
   defp index_action(openapi, operation, structure) do
     {path, tags, parameters} = path_structure(structure, operation)
 
@@ -133,14 +147,9 @@ defmodule NervesHubWeb.API.OpenAPI.DeviceHistoryControllerSpecs do
       responses:
         %{
           200 => response(operation.summary, "application/json", operation.response),
-          422 => response("Unusable query parameter", "application/json", ErrorSchemas.ErrorResponse),
-          501 =>
-            response(
-              "This platform has no analytics database, so no history is stored",
-              "application/json",
-              ErrorSchemas.ErrorResponse
-            )
+          422 => response("Unusable query parameter", "application/json", ErrorSchemas.ErrorResponse)
         }
+        |> Map.merge(analytics_errors(operation))
         |> Map.merge(SchemaHelpers.common_errors())
         |> Map.merge(SchemaHelpers.not_found_error()),
       callbacks: %{},

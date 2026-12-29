@@ -1,13 +1,7 @@
 defmodule NervesHubWeb.API.DeviceUpdateAttemptControllerTest do
-  # Not async: these tests read and write the AnalyticsRepo (ClickHouse), which
-  # has no sandbox, and one of them toggles the global :analytics_enabled.
-  use NervesHubWeb.APIConnCase, async: false
+  use NervesHubWeb.APIConnCase, async: true
 
-  alias NervesHub.Analytics.Buffer
-  alias NervesHub.AnalyticsRepo
   alias NervesHub.Devices
-  alias NervesHub.Devices.DeviceUpdateHistory
-  alias NervesHub.Devices.UpdateHistory
   alias NervesHub.Fixtures
 
   setup %{org: org, product: product, user: user, tmp_dir: tmp_dir} do
@@ -17,14 +11,6 @@ defmodule NervesHubWeb.API.DeviceUpdateAttemptControllerTest do
     {:ok, device} = Devices.create_device(product, %{identifier: "device-1234"})
     {:ok, other} = Devices.create_device(product, %{identifier: "device-5678"})
 
-    :ok = Buffer.flush(DeviceUpdateHistory)
-    AnalyticsRepo.query!("TRUNCATE TABLE device_update_history")
-
-    on_exit(fn ->
-      :ok = Buffer.flush(DeviceUpdateHistory)
-      AnalyticsRepo.query!("TRUNCATE TABLE device_update_history")
-    end)
-
     [device: device, other: other, source: source, target: target, now: DateTime.utc_now()]
   end
 
@@ -33,15 +19,11 @@ defmodule NervesHubWeb.API.DeviceUpdateAttemptControllerTest do
   end
 
   defp attempt(device, status, at, firmwares, opts \\ []) do
-    :ok =
-      UpdateHistory.record(
-        device,
-        status,
-        [timestamp: at, source_firmware_uuid: firmwares.source.uuid, target_firmware_uuid: firmwares.target.uuid] ++
-          opts
-      )
-
-    :ok = Buffer.flush(DeviceUpdateHistory)
+    Fixtures.update_attempt(
+      device,
+      status,
+      [ended_at: at, source_firmware_uuid: firmwares.source.uuid, firmware: firmwares.target] ++ opts
+    )
   end
 
   defp statuses(response), do: Enum.map(response["data"], & &1["status"])
@@ -116,6 +98,7 @@ defmodule NervesHubWeb.API.DeviceUpdateAttemptControllerTest do
       attempt(device, :failed, DateTime.add(now, -300), firmwares)
       attempt(device, :rescheduled, DateTime.add(now, -200), firmwares)
       attempt(device, :succeeded, DateTime.add(now, -100), firmwares)
+      :ok
     end
 
     test "by status, comma separated", %{conn: conn, org: org, product: product, device: device} do
@@ -144,21 +127,6 @@ defmodule NervesHubWeb.API.DeviceUpdateAttemptControllerTest do
       conn = get(conn, path(conn, org, product, device, limit: "0"))
 
       assert json_response(conn, 422)["errors"]["detail"] =~ "limit must be a whole number between 1 and 1000"
-    end
-  end
-
-  describe "index, without an analytics database" do
-    setup do
-      original = Application.get_env(:nerves_hub, :analytics_enabled)
-      Application.put_env(:nerves_hub, :analytics_enabled, false)
-
-      on_exit(fn -> Application.put_env(:nerves_hub, :analytics_enabled, original) end)
-    end
-
-    test "says so instead of answering with an empty list", %{conn: conn, org: org, product: product, device: device} do
-      conn = get(conn, path(conn, org, product, device))
-
-      assert json_response(conn, 501)["errors"]["detail"] =~ "device update history is not stored"
     end
   end
 end
