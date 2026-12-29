@@ -90,6 +90,14 @@ jobs:
       - name: Check for unused dependencies
         run: mix deps.unlock --check-unused
 
+      # The bun package refuses GitHub's certificate chain (it limits the
+      # depth to 2), so put the binary where it looks for it.
+      - name: Install bun for the spell check
+        run: |
+          curl -fsSL -o /tmp/bun.zip https://github.com/oven-sh/bun/releases/download/bun-v1.2.18/bun-linux-x64.zip
+          unzip -q -o /tmp/bun.zip -d /tmp
+          install -D -m 755 /tmp/bun-linux-x64/bun _build/bun
+
       - name: Check spelling
         run: mix spellweaver.check
 
